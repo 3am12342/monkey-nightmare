@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MONKEY NIGHTMARE — Forest Survival</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#030806;color:#e9f5e9;font-family:system-ui,Arial}
+  canvas{display:block}
+  #hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 2px 8px #000}
+  #top{position:absolute;top:16px;left:16px;font-weight:800;letter-spacing:2px;font-size:14px}
+  #objective{position:absolute;top:44px;left:16px;font-size:13px;color:#c8d8c8}
+  #items{position:absolute;top:16px;right:16px;text-align:right;font-size:14px}
+  #cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;color:#d9f5d9}
+  #message{position:absolute;left:50%;top:18%;transform:translateX(-50%);font-size:clamp(20px,4vw,42px);font-weight:900;letter-spacing:3px;text-align:center;color:#ff4545}
+  #bottom{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);font-size:12px;text-align:center;color:#d5ded5;background:#07100dcc;padding:10px 14px;border:1px solid #45604a;border-radius:10px}
+  #overlay{position:fixed;inset:0;background:radial-gradient(ellipse,#17251aee,#020503f7);display:flex;align-items:center;justify-content:center;text-align:center;padding:24px}
+  #panel{max-width:560px}
+  h1{font-size:clamp(36px,8vw,72px);line-height:.95;margin:0 0 12px;color:#e9f4e8;letter-spacing:3px}
+  .red{color:#ff4545}
+  p{line-height:1.6;color:#c5d2c5}
+  button{pointer-events:auto;border:0;background:#b92323;color:white;font-weight:900;letter-spacing:1px;padding:15px 28px;border-radius:8px;font-size:16px;cursor:pointer}
+  button:hover{background:#e13636}
+  #bar{position:absolute;left:16px;bottom:18px;width:150px;height:8px;background:#28352a;border-radius:8px;overflow:hidden}
+  #health{height:100%;width:100%;background:#7ed36c;transition:width .2s}
+  #barlabel{position:absolute;left:16px;bottom:31px;font-size:11px}
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="top">MONKEY NIGHTMARE <span class="red">/ NIGHT 01</span></div>
+  <div id="objective">Find 3 glowing relics and reach the green escape beacon.</div>
+  <div id="items">RELICS: <span id="count">0</span> / 3</div>
+  <div id="cross">+</div><div id="message"></div>
+  <div id="barlabel">HEARTBEAT</div><div id="bar"><div id="health"></div></div>
+  <div id="bottom">WASD + mouse on PC · VR left stick move · F flashlight · Enter VR</div>
+</div>
+<div id="overlay"><div id="panel">
+  <h1>MONKEY<br><span class="red">NIGHTMARE</span></h1>
+  <p>A thing is hunting you in the woods. Find <b>3 relics</b>, then reach the green beacon. Keep moving. It hears you run.</p>
+  <p><b>PC:</b> WASD + mouse to look, Shift to sprint, F flashlight. <b>Quest 3:</b> press ENTER VR, turn your head to look, and use the left controller thumbstick to move. Collect glowing relics by walking near them.</p>
+  <button id="start">ENTER THE FOREST</button>
+  <p style="font-size:11px">Headphones recommended. This is a keyboard-and-mouse prototype.</p>
+</div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x030806);
+scene.fog = new THREE.FogExp2(0x07100a, 0.027);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, .1, 180);
+const playerRig = new THREE.Group(); scene.add(playerRig); playerRig.add(camera);
+camera.position.set(0,1.7,0); playerRig.position.set(0,0,8);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+const vrButton = VRButton.createButton(renderer);
+vrButton.style.position='fixed'; vrButton.style.left='50%'; vrButton.style.bottom='68px'; vrButton.style.transform='translateX(-50%)'; vrButton.style.zIndex='5';
+document.body.appendChild(vrButton);
+
+scene.add(new THREE.HemisphereLight(0x8aa58b,0x10150f,0.55));
+const moon = new THREE.DirectionalLight(0x9bb5a0,0.55); moon.position.set(-15,25,8); moon.castShadow=true; scene.add(moon);
+const playerLight = new THREE.SpotLight(0xd9f5d4,45,32,Math.PI/7,.45,1.2);
+camera.add(playerLight); playerLight.position.set(0,0,0); playerLight.target.position.set(0,0,-1); camera.add(playerLight.target);
+const ambientGlow = new THREE.PointLight(0x25442b,1.2,35); ambientGlow.position.set(0,5,0); scene.add(ambientGlow);
+
+const mat=(color,roughness=1)=>new THREE.MeshStandardMaterial({color,roughness});
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(180,180),mat(0x101a12));
+ground.rotation.x=-Math.PI/2; ground.position.y=-.08; ground.receiveShadow=true; scene.add(ground);
+const bark=mat(0x201b16), leaves=mat(0x101d13), leaf2=mat(0x17271a);
+function tree(x,z,s=1){
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.22*s,.38*s,4.2*s,7),bark);
+  trunk.position.set(x,2.05*s,z); trunk.castShadow=true; trunk.receiveShadow=true; scene.add(trunk);
+  const crown=new THREE.Mesh(new THREE.ConeGeometry(2.1*s,5*s,7),Math.random()>.5?leaves:leaf2);
+  crown.position.set(x,5.4*s,z); crown.castShadow=true; scene.add(crown);
+}
+for(let i=0;i<115;i++){
+  let x=(Math.random()-.5)*115,z=(Math.random()-.5)*115;
+  if(Math.hypot(x,z-8)<9) continue;
+  tree(x,z,.65+Math.random()*.9);
+}
+for(let i=0;i<70;i++){
+  const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.3+Math.random()*.7,0),mat(0x252c25));
+  rock.position.set((Math.random()-.5)*100,.1,(Math.random()-.5)*100); rock.scale.y=.45; rock.castShadow=true; scene.add(rock);
+}
+// Faint path markers
+for(let i=0;i<18;i++){
+ const m=new THREE.Mesh(new THREE.CylinderGeometry(.08,.08,.04,8),new THREE.MeshBasicMaterial({color:0x304b32}));
+ m.position.set(Math.sin(i*.45)*2,.01,4-i*2.5); scene.add(m);
+}
+
+const relics=[];
+function makeRelic(x,z){
+ const g=new THREE.Group();
+ const gem=new THREE.Mesh(new THREE.OctahedronGeometry(.48),new THREE.MeshStandardMaterial({color:0x8fffc1,emissive:0x28ff8a,emissiveIntensity:2,roughness:.2}));
+ gem.position.y=.9; g.add(gem);
+ const ring=new THREE.Mesh(new THREE.TorusGeometry(.75,.035,8,24),new THREE.MeshBasicMaterial({color:0x56ff9b}));
+ ring.rotation.x=Math.PI/2; ring.position.y=.9; g.add(ring);
+ const light=new THREE.PointLight(0x35ff83,2.5,8); light.position.y=1; g.add(light);
+ g.position.set(x,0,z); scene.add(g); relics.push({group:g,got:false});
+}
+makeRelic(-13,-17); makeRelic(16,-31); makeRelic(29,13);
+
+const beacon=new THREE.Group();
+const base=new THREE.Mesh(new THREE.CylinderGeometry(1.1,1.5,.35,12),mat(0x25372a)); base.position.y=.15; beacon.add(base);
+const beam=new THREE.Mesh(new THREE.CylinderGeometry(.16,.45,5,12,1,true),new THREE.MeshBasicMaterial({color:0x47ff9b,transparent:true,opacity:.22,side:THREE.DoubleSide})); beam.position.y=2.7; beacon.add(beam);
+const orb=new THREE.Mesh(new THREE.SphereGeometry(.38,16,12),new THREE.MeshStandardMaterial({color:0x9dffbe,emissive:0x28ff75,emissiveIntensity:3})); orb.position.y=5.1; beacon.add(orb);
+const beaconLight=new THREE.PointLight(0x43ff91,4,18); beaconLight.position.y=3; beacon.add(beaconLight);
+beacon.position.set(-30,0,-38); scene.add(beacon);
+
+// Monster: hunched body, long arms, glowing eyes
+const monster=new THREE.Group(); scene.add(monster);
+const dark=mat(0x080b09), skin=mat(0x171d18);
+const body=new THREE.Mesh(new THREE.SphereGeometry(.85,12,10),dark); body.scale.set(.75,1.3,.65); body.position.y=1.65; monster.add(body);
+const head=new THREE.Mesh(new THREE.SphereGeometry(.52,12,10),skin); head.position.set(0,2.7,-.12); monster.add(head);
+for(const x of [-.22,.22]){
+ const eye=new THREE.Mesh(new THREE.SphereGeometry(.095,10,8),new THREE.MeshBasicMaterial({color:0xff1717}));
+ eye.position.set(x,2.78,-.57); monster.add(eye);
+ const arm=new THREE.Mesh(new THREE.CylinderGeometry(.16,.23,2.1,8),dark); arm.position.set(x*3,1.35,-.1); arm.rotation.z=x<0?-.23:.23; monster.add(arm);
+ const claw=new THREE.Mesh(new THREE.ConeGeometry(.18,.65,6),dark); claw.position.set(x*3,.25,-.1); claw.rotation.x=Math.PI; monster.add(claw);
+}
+monster.position.set(20,0,-22);
+const monsterLight=new THREE.PointLight(0xff1010,1.4,7); monsterLight.position.set(0,2.8,-.5); monster.add(monsterLight);
+
+const keys={}; let started=false, ended=false, paused=false, yaw=0, pitch=0, relicCount=0, health=100, scareCooldown=0, time=0;
+const overlay=document.getElementById('overlay'), msg=document.getElementById('message');
+const countEl=document.getElementById('count'), healthEl=document.getElementById('health');
+function begin(){
+ started=true; overlay.style.display='none'; renderer.domElement.requestPointerLock?.();
+}
+document.getElementById('start').addEventListener('click',begin);
+document.addEventListener('pointerlockchange',()=>{paused=started&&!ended&&document.pointerLockElement!==renderer.domElement;});
+document.addEventListener('mousemove',e=>{if(!started||paused||ended)return; yaw-=e.movementX*.0022; pitch-=e.movementY*.0018; pitch=Math.max(-1.35,Math.min(1.35,pitch));});
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF')playerLight.visible=!playerLight.visible;if(e.code==='Escape'&&started&&!ended){overlay.style.display='flex';document.querySelector('#panel h1').innerHTML='PAUSED';document.querySelector('#panel p').textContent='The forest is still listening.';document.getElementById('start').textContent='RESUME';document.getElementById('start').onclick=()=>{overlay.style.display='none';renderer.domElement.requestPointerLock?.();};}});
+document.addEventListener('keyup',e=>keys[e.code]=false);
+function finish(win){
+ ended=true; document.exitPointerLock?.(); overlay.style.display='flex';
+ document.querySelector('#panel h1').innerHTML=win?'YOU ESCAPED':'<span class="red">IT FOUND YOU</span>';
+ document.querySelector('#panel p').textContent=win?'You made it out... this time.':'The forest goes quiet. Something is dragging you into the dark.';
+ document.getElementById('start').textContent='PLAY AGAIN'; document.getElementById('start').onclick=()=>location.reload();
+}
+function distanceXZ(a,b){return Math.hypot(a.x-b.x,a.z-b.z);}
+const clock=new THREE.Clock();
+function animate(){
+ const dt=Math.min(clock.getDelta(),.04); time+=dt;
+ if(started&&!paused&&!ended){
+   camera.rotation.order='YXZ'; camera.rotation.y=yaw; camera.rotation.x=pitch;
+   const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
+   const right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+   let move=new THREE.Vector3();
+   if(keys.KeyW)move.add(forward); if(keys.KeyS)move.sub(forward);
+   if(keys.KeyD)move.add(right); if(keys.KeyA)move.sub(right);
+   const sprint=keys.ShiftLeft||keys.ShiftRight; if(move.lengthSq()>0)move.normalize();
+   const speed=sprint?8.2:5.1; // In desktop mode use WASD; in VR use the left thumbstick for smooth locomotion.
+   const xrSession=renderer.xr.getSession();
+   if(xrSession){
+     const source=[...xrSession.inputSources].find(src=>src.gamepad && src.handedness==='left');
+     if(source){const ax=source.gamepad.axes; const sx=ax.length>=4?ax[2]:ax[0], sz=ax.length>=4?ax[3]:ax[1];
+       if(Math.abs(sx)>.12 || Math.abs(sz)>.12){
+         const viewDir=new THREE.Vector3(); camera.getWorldDirection(viewDir); viewDir.y=0; viewDir.normalize();
+         const side=new THREE.Vector3().crossVectors(viewDir,new THREE.Vector3(0,1,0)).normalize();
+         playerRig.position.addScaledVector(viewDir,-sz*6.2*dt); playerRig.position.addScaledVector(side,sx*6.2*dt);
+       }
+     }
+   } else { playerRig.position.addScaledVector(move,speed*dt); }
+   playerRig.position.x=Math.max(-78,Math.min(78,playerRig.position.x)); playerRig.position.z=Math.max(-78,Math.min(78,playerRig.position.z));
+   const playerPos=camera.getWorldPosition(new THREE.Vector3());
+   // relic collection
+   relics.forEach(r=>{if(!r.got){r.group.rotation.y+=dt*.8;r.group.position.y=Math.sin(time*2+r.group.position.x)*.12;if(distanceXZ(playerPos,r.group.position)<1.7){r.got=true;scene.remove(r.group);relicCount++;countEl.textContent=relicCount;msg.textContent='RELIC FOUND';setTimeout(()=>{if(msg.textContent==='RELIC FOUND')msg.textContent='';},1100);}}});
+   // Monster tracks player; sprinting attracts it from farther away
+   const d=distanceXZ(monster.position,playerPos);
+   const alertRange=sprint?58:36;
+   if(d<alertRange){
+     const dir=new THREE.Vector3(playerPos.x-monster.position.x,0,playerPos.z-monster.position.z).normalize();
+     const chaseSpeed=d<12?4.6:3.0;
+     monster.position.addScaledVector(dir,chaseSpeed*dt);
+     monster.rotation.y=Math.atan2(dir.x,dir.z);
+   }else{
+     monster.position.x+=Math.sin(time*.45)*dt*.7; monster.position.z+=Math.cos(time*.4)*dt*.5;
+   }
+   monster.position.y=Math.abs(Math.sin(time*5))*.08;
+   monster.children.forEach((c,i)=>{if(i===1)c.rotation.z=Math.sin(time*5)*.06;});
+   if(d<2.15){scareCooldown-=dt;if(scareCooldown<=0){health-=18;scareCooldown=1.2;msg.textContent='RUN!';healthEl.style.width=health+'%';if(health<=0)finish(false);}}
+   if(relicCount===3 && distanceXZ(playerPos,beacon.position)<3){finish(true);}
+   if(d<15){msg.textContent='';}
+ }
+ renderer.render(scene,camera);
+}
+renderer.setAnimationLoop(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body>
+</html>
